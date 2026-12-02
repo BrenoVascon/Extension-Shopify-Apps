@@ -5,7 +5,7 @@
 import { startDeviceLogin, waitForDeviceLogin, logout } from './lib/identity.js';
 import { createApp, deployVersion, getClientSecret, getAppDetails, updateApp } from './lib/platform.js';
 import { getRedirectUrl, pickCapturableRedirect, installAndGetOfflineToken } from './lib/oauth.js';
-import { normalizeShop, testAdminToken } from './lib/shop.js';
+import { normalizeShop, testAdminToken, NON_EXPIRING_REJECTED } from './lib/shop.js';
 import { loadLanguage, t } from './lib/i18n.js';
 import { LOGIN_KEY, JOB_KEY, JOB_STEPS } from './lib/state.js';
 
@@ -94,7 +94,7 @@ async function tokenFlow(job, step, input) {
     shopDomain,
     clientId: details.clientId,
     clientSecret,
-    // Vazio: a Shopify usa os escopos configurados no app.
+    // Os mesmos escopos da versão ativa do app.
     scopes: details.scopes,
     redirectUrl
   });
@@ -121,15 +121,32 @@ async function createFlow(job, step, input) {
     clientId: created.clientId,
     clientSecret,
     scopes: input.scopes,
-    redirectUrl
+    redirectUrl,
+    // App criado agora: a Shopify só aceita token expirável.
+    expiring: true
   });
 }
 
+// Apps criados a partir de 01/12/2026 só aceitam token offline expirável.
+// Para app existente, tenta primeiro o token sem expiração (o mais prático numa
+// integração e o que não mexe em quem já usa o app); se a Shopify recusar,
+// autoriza de novo pedindo o expirável.
 async function installAndTest(job, step, install) {
-  const { accessToken, grantedScopes } = await step('install', () => installAndGetOfflineToken(install));
-  job.result = { accessToken, grantedScopes, clientId: install.clientId };
+  try {
+    await installOnce(job, step, install);
+  } catch (error) {
+    if (error.code !== NON_EXPIRING_REJECTED || install.expiring) throw error;
+    job.result = null;
+    step.reset('test');
+    await installOnce(job, step, { ...install, expiring: true }, 'installExpiring');
+  }
+}
 
-  const tested = await step('test', () => testAdminToken(install.shopDomain, accessToken));
+async function installOnce(job, step, install, installLabel) {
+  const token = await step('install', () => installAndGetOfflineToken(install), installLabel);
+  job.result = { ...token, clientId: install.clientId };
+
+  const tested = await step('test', () => testAdminToken(install.shopDomain, token.accessToken));
   job.result.shopInfo = { ...tested.shop, apiVersion: tested.apiVersion };
 }
 
@@ -161,9 +178,11 @@ async function runJob(kind, input) {
 
   const save = () => setJob(structuredClone(job));
   const findStep = (id) => job.steps.find((item) => item.id === id);
-  const step = async (id, action) => {
+  // label: troca o texto da etapa (chave `step.<label>`), ex.: ao repetir a autorização.
+  const step = async (id, action, label) => {
     const current = findStep(id);
     current.status = 'running';
+    if (label) current.label = label;
     await save();
     try {
       const value = await action();
@@ -177,6 +196,9 @@ async function runJob(kind, input) {
   };
   step.skip = (id) => {
     findStep(id).status = 'skipped';
+  };
+  step.reset = (id) => {
+    findStep(id).status = 'pending';
   };
 
   setActionBadge(null);

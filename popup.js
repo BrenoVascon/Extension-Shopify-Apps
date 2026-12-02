@@ -65,7 +65,12 @@ const el = {
   jobResult: $('job-result'),
   jobWaitingHint: $('job-waiting-hint'),
   tokenOutput: $('token-output'),
-  copyTokenButton: $('copy-token-button'),
+  tokenKind: $('token-kind'),
+  tokenHint: $('token-hint'),
+  refreshTokenBlock: $('refresh-token-block'),
+  refreshTokenOutput: $('refresh-token-output'),
+  refreshTokenKind: $('refresh-token-kind'),
+  copyButtons: document.querySelectorAll('[data-copy]'),
   shopFacts: $('shop-facts'),
   grantedCount: $('granted-count'),
   grantedScopesOutput: $('granted-scopes-output'),
@@ -921,7 +926,7 @@ function renderJob(job) {
         marker.className = 'step-icon';
         if (step.status === 'done') marker.append(icon('check'));
         if (step.status === 'failed') marker.append(icon('x'));
-        item.append(marker, t(`step.${step.id}`));
+        item.append(marker, t(`step.${step.label ?? step.id}`));
         return item;
       })
   );
@@ -940,6 +945,7 @@ function renderJob(job) {
   if (result?.accessToken) {
     el.tokenOutput.textContent = result.accessToken;
     el.tokenOutput.title = result.accessToken;
+    renderTokenExpiry(result);
     el.grantedScopesOutput.replaceChildren(...result.grantedScopes.map((scope) => createChip(scope)));
     setPill(el.grantedCount, String(result.grantedScopes.length));
 
@@ -964,17 +970,41 @@ function renderJob(job) {
   if (!running) chrome.action.setBadgeText({ text: '' });
 }
 
+const formatTime = (timestamp) =>
+  new Date(timestamp).toLocaleTimeString(getLanguage() === 'pt' ? 'pt-BR' : 'en', { hour: '2-digit', minute: '2-digit' });
+const formatDate = (timestamp) =>
+  new Date(timestamp).toLocaleDateString(getLanguage() === 'pt' ? 'pt-BR' : 'en', { day: '2-digit', month: 'short', year: 'numeric' });
+
+// Token sem expiração: só o access token. Expirável: mostra quando vence e o refresh token.
+function renderTokenExpiry(result) {
+  const expiring = Boolean(result.expiresAt);
+  const expired = expiring && result.expiresAt <= Date.now();
+
+  if (!expiring) setPill(el.tokenKind, t('job.tokenKind'), 'success');
+  else setPill(el.tokenKind, t(expired ? 'job.tokenExpired' : 'job.tokenExpiring', { time: formatTime(result.expiresAt) }), expired ? 'warning' : 'success');
+
+  el.refreshTokenBlock.hidden = !result.refreshToken;
+  if (result.refreshToken) {
+    el.refreshTokenOutput.textContent = result.refreshToken;
+    el.refreshTokenOutput.title = result.refreshToken;
+    setPill(el.refreshTokenKind, result.refreshExpiresAt ? t('job.refreshUntil', { date: formatDate(result.refreshExpiresAt) }) : '');
+  }
+
+  // Textos fixos do i18n (com <code>), nunca dados de fora.
+  el.tokenHint.innerHTML = t(expiring ? 'job.tokenHintExpiring' : 'job.tokenHint');
+}
+
 async function handleNewJob() {
   await send('clear-job');
 }
 
-async function handleCopyToken() {
-  await navigator.clipboard.writeText(el.tokenOutput.textContent);
-  const label = el.copyTokenButton.querySelector('span');
-  el.copyTokenButton.dataset.copied = 'true';
+async function handleCopy(button) {
+  await navigator.clipboard.writeText($(button.dataset.copy).textContent);
+  const label = button.querySelector('span');
+  button.dataset.copied = 'true';
   label.textContent = t('job.copied');
   setTimeout(() => {
-    el.copyTokenButton.dataset.copied = 'false';
+    button.dataset.copied = 'false';
     label.textContent = t('job.copy');
   }, 1800);
 }
@@ -1099,7 +1129,7 @@ el.extraScopesInput.addEventListener('input', () => {
   refreshScopes();
 });
 
-el.copyTokenButton.addEventListener('click', handleCopyToken);
+el.copyButtons.forEach((button) => button.addEventListener('click', () => handleCopy(button)));
 el.newJobButton.addEventListener('click', handleNewJob);
 
 init();

@@ -11,6 +11,7 @@
 ## What it does
 
 - **Get token**: pick an existing app and a store and get its offline Admin API token. The extension fetches the client secret, runs the OAuth install, catches the callback and tests the token on the Admin API. If the app has no redirect URL the extension can capture, it adds `http://localhost/` to the app first.
+- **Expiring tokens**: Shopify only accepts expiring offline tokens from apps created on or after December 1, 2026. New apps get one directly; for an existing app the extension first asks for a non-expiring token and, if the Admin API rejects it, authorizes again for an expiring one. An expiring token comes with a refresh token, shown next to it.
 - **Create app**: name, scopes and store. The extension creates the app, releases a version with the scopes, installs it and returns the token.
 - **Edit app**: change name, app URL, scopes and redirect URLs of an existing app, then release a new version (like `shopify app deploy`).
 - **Scope presets**: one-click combos for common apps (ERP, catalog/PIM, inventory, logistics/WMS, CRM, reports/BI, theme & content, headless). Presets skip scopes that need Shopify approval.
@@ -33,7 +34,7 @@ No build step: plain HTML, CSS and JavaScript modules (Manifest V3).
 | Organizations and stores | Business Platform API (`destinations.shopifysvc.com`) |
 | Apps, versions, client secret | App Management API (`app.shopify.com/app_management`): `appCreate`, `appVersionCreate`, `appReleaseCreate`, `appByKey` |
 | Install on the store | OAuth `/admin/oauth/authorize`, callback captured with `chrome.identity` or a watched `http://localhost/` tab; `state`, `shop` and HMAC are validated |
-| Token test | Admin GraphQL API, `{ shop { name } }` |
+| Token test | Admin GraphQL API, `{ shop { name } }`. A 403 shows Shopify's own message (non-expiring token rejected, IP allowlist, etc.) |
 
 The popup closes whenever another window gets focus, so sign-in and every task run in the background service worker. Their state is kept in `chrome.storage.session` and the popup redraws it when you open it again.
 
@@ -41,7 +42,7 @@ The popup closes whenever another window gets focus, so sign-in and every task r
 
 - The Shopify session (access and refresh tokens) lives in `chrome.storage.session`: memory only, cleared when Chrome closes. It renews itself while Chrome is open.
 - The client secret is used in memory for the code exchange and never stored.
-- The app token is shown in the popup and kept only in session memory until you dismiss it. Treat it like a password: it doesn't expire while the app is installed.
+- The app token (and its refresh token, when it expires) is shown in the popup and kept only in session memory until you dismiss it. Treat it like a password: a non-expiring token stays valid while the app is installed.
 - `chrome.storage.local` only keeps preferences: language, last organization, app, store and the scopes you picked.
 
 ## Limitations
@@ -57,6 +58,7 @@ The popup closes whenever another window gets focus, so sign-in and every task r
 **Shopify App Creator** é uma extensão do Chrome que cria apps da Shopify e gera o access token da Admin API sem copiar e colar client ID, URL de callback ou client secret. Ela fala com a Shopify do mesmo jeito que a Shopify CLI.
 
 - **Gerar token**: escolha um app existente e a loja. A extensão busca o client secret, instala pelo OAuth, captura o retorno e testa o token. Se o app não tiver um redirect que a extensão consiga capturar, ela adiciona `http://localhost/` antes.
+- **Token expirável**: a Shopify só aceita token offline expirável de apps criados a partir de 01/12/2026. App novo já recebe um; para app existente, a extensão tenta o token sem expiração e, se a Admin API recusar, autoriza de novo pedindo o expirável, que vem com refresh token.
 - **Criar app**: nome, escopos e loja. Cria, publica a versão, instala e devolve o token.
 - **Editar app**: nome, URL, escopos e redirects de um app existente, publicando uma versão nova.
 - **Combos de escopos**: ERP, catálogo/PIM, estoque, logística/WMS, CRM, relatórios/BI, tema e conteúdo, headless.
