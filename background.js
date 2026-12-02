@@ -4,7 +4,14 @@
 // quando for aberto de novo.
 import { startDeviceLogin, waitForDeviceLogin, logout } from './lib/identity.js';
 import { createApp, deployVersion, getClientSecret, getAppDetails, updateApp } from './lib/platform.js';
-import { getRedirectUrl, pickCapturableRedirect, installAndGetOfflineToken } from './lib/oauth.js';
+import {
+  getRedirectUrl,
+  pickCapturableRedirect,
+  installAndGetOfflineToken,
+  requestClientCredentialsToken,
+  coversScopes,
+  SHOP_NOT_PERMITTED
+} from './lib/oauth.js';
 import { normalizeShop, testAdminToken, NON_EXPIRING_REJECTED } from './lib/shop.js';
 import { loadLanguage, t } from './lib/i18n.js';
 import { LOGIN_KEY, JOB_KEY, JOB_STEPS } from './lib/state.js';
@@ -66,8 +73,9 @@ async function runLogin() {
 
 let jobRunning = false;
 
-// Gera o token de um app existente. Se o app não tiver um redirect que a
-// extensão capture, adiciona http://localhost/ (nova versão, resto intacto).
+// Gera o acesso de um app existente. Loja da organização: client credentials,
+// sem mexer no app. Outra loja: instala pelo OAuth e, se o app não tiver um
+// redirect que a extensão capture, adiciona http://localhost/ (nova versão, resto intacto).
 async function tokenFlow(job, step, input) {
   const shopDomain = normalizeShop(input.shopDomain);
   if (!shopDomain) throw new Error(t('err.invalidStore'));
@@ -75,6 +83,17 @@ async function tokenFlow(job, step, input) {
 
   const details = await step('config', () => getAppDetails(input.clientId));
   job.title = details.name;
+
+  const clientSecret = await step('credentials', () => getClientSecret(details.clientId));
+  // Os mesmos escopos da versão ativa do app.
+  const app = { shopDomain, clientId: details.clientId, clientSecret, scopes: details.scopes };
+
+  const direct = await tryClientCredentials(step, app);
+  if (direct.token) {
+    step.skip('redirect');
+    step.skip('install');
+    return testClientCredentials(job, step, app, direct.token);
+  }
 
   let redirectUrl = pickCapturableRedirect(details.redirectUrls);
   if (redirectUrl) {
@@ -89,15 +108,9 @@ async function tokenFlow(job, step, input) {
     redirectUrl = LOCALHOST_REDIRECT;
   }
 
-  const clientSecret = await step('credentials', () => getClientSecret(details.clientId));
-  return installAndTest(job, step, {
-    shopDomain,
-    clientId: details.clientId,
-    clientSecret,
-    // Os mesmos escopos da versão ativa do app.
-    scopes: details.scopes,
-    redirectUrl
-  });
+  // Loja da organização com o app ainda não instalado (ou com escopo novo a
+  // aprovar): depois do OAuth, o client credentials passa a funcionar.
+  return installAndTest(job, step, { ...app, redirectUrl, tryClientCredentials: !direct.notInOrg });
 }
 
 async function createFlow(job, step, input) {
@@ -123,30 +136,75 @@ async function createFlow(job, step, input) {
     scopes: input.scopes,
     redirectUrl,
     // App criado agora: a Shopify só aceita token expirável.
-    expiring: true
+    expiring: true,
+    tryClientCredentials: true
   });
 }
 
-// Apps criados a partir de 01/12/2026 só aceitam token offline expirável.
-// Para app existente, tenta primeiro o token sem expiração (o mais prático numa
-// integração e o que não mexe em quem já usa o app); se a Shopify recusar,
+// Só vale se o token já cobre os escopos do app: escopo novo precisa ser
+// aprovado na loja, e isso só o OAuth faz.
+async function tryClientCredentials(step, app) {
+  try {
+    const token = await step('clientCredentials', () => requestClientCredentialsToken(app));
+    if (coversScopes(token.grantedScopes, app.scopes)) return { token };
+  } catch (error) {
+    step.skip('clientCredentials');
+    return { notInOrg: error.code === SHOP_NOT_PERMITTED };
+  }
+  step.skip('clientCredentials');
+  return { notInOrg: false };
+}
+
+// Instala pelo OAuth. Loja da organização: troca o token do OAuth pelo client
+// credentials, que o ERP consegue pedir sozinho. Outra loja: fica com o token
+// do OAuth. Apps criados a partir de 01/12/2026 só aceitam token expirável;
+// para app existente tenta primeiro o sem expiração (o mais prático numa
+// integração e o que não mexe em quem já usa o app) e, se a Shopify recusar,
 // autoriza de novo pedindo o expirável.
 async function installAndTest(job, step, install) {
+  const token = await step('install', () => installAndGetOfflineToken(install));
+
+  if (install.tryClientCredentials) {
+    const direct = await requestClientCredentialsToken(install).catch(() => null);
+    if (direct && coversScopes(direct.grantedScopes, install.scopes)) {
+      return testClientCredentials(job, step, install, direct);
+    }
+  }
+
   try {
-    await installOnce(job, step, install);
+    await testOAuthToken(job, step, install, token);
   } catch (error) {
     if (error.code !== NON_EXPIRING_REJECTED || install.expiring) throw error;
     job.result = null;
     step.reset('test');
-    await installOnce(job, step, { ...install, expiring: true }, 'installExpiring');
+    const expiringToken = await step(
+      'install',
+      () => installAndGetOfflineToken({ ...install, expiring: true }),
+      'installExpiring'
+    );
+    await testOAuthToken(job, step, install, expiringToken);
   }
 }
 
-async function installOnce(job, step, install, installLabel) {
-  const token = await step('install', () => installAndGetOfflineToken(install), installLabel);
-  job.result = { ...token, clientId: install.clientId };
+// O client secret só vai para o resultado quando quem usa o token precisa
+// dele: para pedir token (client credentials) ou renovar (token expirável).
+async function testClientCredentials(job, step, app, token) {
+  job.result = { method: 'clientCredentials', ...token, clientId: app.clientId, clientSecret: app.clientSecret };
+  await testToken(job, step, app.shopDomain, token.accessToken);
+}
 
-  const tested = await step('test', () => testAdminToken(install.shopDomain, token.accessToken));
+async function testOAuthToken(job, step, install, token) {
+  job.result = {
+    method: 'oauth',
+    ...token,
+    clientId: install.clientId,
+    clientSecret: token.refreshToken ? install.clientSecret : null
+  };
+  await testToken(job, step, install.shopDomain, token.accessToken);
+}
+
+async function testToken(job, step, shopDomain, accessToken) {
+  const tested = await step('test', () => testAdminToken(shopDomain, accessToken));
   job.result.shopInfo = { ...tested.shop, apiVersion: tested.apiVersion };
 }
 

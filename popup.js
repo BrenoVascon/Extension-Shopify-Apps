@@ -4,6 +4,7 @@ import { SCOPE_GROUPS, SCOPE_PRESETS, getScopesOfItem, scopeLabel } from './lib/
 import { normalizeShop } from './lib/shop.js';
 import { applyI18n, getLanguage, loadLanguage, setLanguage, t, tn } from './lib/i18n.js';
 import { LOGIN_KEY, JOB_KEY, PREFS_KEY } from './lib/state.js';
+import { buildIntegrationInstructions } from './lib/instructions.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -71,6 +72,10 @@ const el = {
   refreshTokenOutput: $('refresh-token-output'),
   refreshTokenKind: $('refresh-token-kind'),
   copyButtons: document.querySelectorAll('[data-copy]'),
+  copyInstructionsButton: $('copy-instructions-button'),
+  appCredentials: $('app-credentials'),
+  clientIdOutput: $('client-id-output'),
+  clientSecretOutput: $('client-secret-output'),
   shopFacts: $('shop-facts'),
   grantedCount: $('granted-count'),
   grantedScopesOutput: $('granted-scopes-output'),
@@ -935,8 +940,9 @@ function renderJob(job) {
   const done = job.status === 'done';
   el.jobSteps.hidden = done;
   el.jobSuccess.hidden = !done;
-  el.jobSuccessTitle.textContent = t(job.kind === 'edit' ? 'job.successEdit' : 'job.successToken');
-  el.jobSuccessText.textContent = t(job.kind === 'edit' ? 'job.successEditText' : 'job.successTokenText');
+  const [successTitle, successText] = successKeys(job);
+  el.jobSuccessTitle.textContent = t(successTitle);
+  el.jobSuccessText.textContent = t(successText);
   el.jobError.hidden = job.status !== 'error';
   el.jobErrorText.textContent = job.error ?? '';
 
@@ -945,7 +951,7 @@ function renderJob(job) {
   if (result?.accessToken) {
     el.tokenOutput.textContent = result.accessToken;
     el.tokenOutput.title = result.accessToken;
-    renderTokenExpiry(result);
+    renderAccess(result);
     el.grantedScopesOutput.replaceChildren(...result.grantedScopes.map((scope) => createChip(scope)));
     setPill(el.grantedCount, String(result.grantedScopes.length));
 
@@ -970,42 +976,74 @@ function renderJob(job) {
   if (!running) chrome.action.setBadgeText({ text: '' });
 }
 
-const formatTime = (timestamp) =>
-  new Date(timestamp).toLocaleTimeString(getLanguage() === 'pt' ? 'pt-BR' : 'en', { hour: '2-digit', minute: '2-digit' });
-const formatDate = (timestamp) =>
-  new Date(timestamp).toLocaleDateString(getLanguage() === 'pt' ? 'pt-BR' : 'en', { day: '2-digit', month: 'short', year: 'numeric' });
+function successKeys(job) {
+  if (job.kind === 'edit') return ['job.successEdit', 'job.successEditText'];
+  if (job.result?.method === 'clientCredentials') return ['job.successClientCredentials', 'job.successClientCredentialsText'];
+  if (job.result?.refreshToken) return ['job.successToken', 'job.successTokenExpiringText'];
+  return ['job.successToken', 'job.successTokenText'];
+}
 
-// Token sem expiração: só o access token. Expirável: mostra quando vence e o refresh token.
-function renderTokenExpiry(result) {
+const locale = () => (getLanguage() === 'pt' ? 'pt-BR' : 'en');
+const isToday = (timestamp) => new Date(timestamp).toDateString() === new Date().toDateString();
+// Hoje: só a hora. Outro dia (ex.: token de 24 h): data curta e hora.
+const formatExpiry = (timestamp) =>
+  new Date(timestamp).toLocaleString(
+    locale(),
+    isToday(timestamp) ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }
+  );
+const formatDate = (timestamp) =>
+  new Date(timestamp).toLocaleDateString(locale(), { day: '2-digit', month: 'short', year: 'numeric' });
+
+function setSecret(output, value) {
+  output.textContent = value;
+  output.title = value;
+}
+
+// Client credentials: client ID + secret (o ERP pede o token sozinho).
+// Token expirável: client ID + secret + refresh token (o ERP renova sozinho).
+// Token sem expiração: só o access token.
+function renderAccess(result) {
   const expiring = Boolean(result.expiresAt);
   const expired = expiring && result.expiresAt <= Date.now();
 
+  el.appCredentials.hidden = !result.clientSecret;
+  if (result.clientSecret) {
+    setSecret(el.clientIdOutput, result.clientId);
+    setSecret(el.clientSecretOutput, result.clientSecret);
+  }
+
   if (!expiring) setPill(el.tokenKind, t('job.tokenKind'), 'success');
-  else setPill(el.tokenKind, t(expired ? 'job.tokenExpired' : 'job.tokenExpiring', { time: formatTime(result.expiresAt) }), expired ? 'warning' : 'success');
+  else {
+    const suffix = isToday(result.expiresAt) ? '' : 'On';
+    const key = `${expired ? 'job.tokenExpired' : 'job.tokenExpiring'}${suffix}`;
+    setPill(el.tokenKind, t(key, { time: formatExpiry(result.expiresAt) }), expired ? 'warning' : 'success');
+  }
 
   el.refreshTokenBlock.hidden = !result.refreshToken;
   if (result.refreshToken) {
-    el.refreshTokenOutput.textContent = result.refreshToken;
-    el.refreshTokenOutput.title = result.refreshToken;
+    setSecret(el.refreshTokenOutput, result.refreshToken);
     setPill(el.refreshTokenKind, result.refreshExpiresAt ? t('job.refreshUntil', { date: formatDate(result.refreshExpiresAt) }) : '');
   }
 
+  const hintKey =
+    result.method === 'clientCredentials' ? 'job.tokenHintClientCredentials' : result.refreshToken ? 'job.tokenHintExpiring' : 'job.tokenHint';
   // Textos fixos do i18n (com <code>), nunca dados de fora.
-  el.tokenHint.innerHTML = t(expiring ? 'job.tokenHintExpiring' : 'job.tokenHint');
+  el.tokenHint.innerHTML = t(hintKey);
 }
 
 async function handleNewJob() {
   await send('clear-job');
 }
 
-async function handleCopy(button) {
-  await navigator.clipboard.writeText($(button.dataset.copy).textContent);
+async function handleCopy(button, text) {
+  await navigator.clipboard.writeText(text);
   const label = button.querySelector('span');
+  const original = label.dataset.i18n;
   button.dataset.copied = 'true';
   label.textContent = t('job.copied');
   setTimeout(() => {
     button.dataset.copied = 'false';
-    label.textContent = t('job.copy');
+    label.textContent = t(original);
   }, 1800);
 }
 
@@ -1129,7 +1167,12 @@ el.extraScopesInput.addEventListener('input', () => {
   refreshScopes();
 });
 
-el.copyButtons.forEach((button) => button.addEventListener('click', () => handleCopy(button)));
+el.copyButtons.forEach((button) =>
+  button.addEventListener('click', () => handleCopy(button, $(button.dataset.copy).textContent))
+);
+el.copyInstructionsButton.addEventListener('click', () =>
+  handleCopy(el.copyInstructionsButton, buildIntegrationInstructions(currentJob, getLanguage()))
+);
 el.newJobButton.addEventListener('click', handleNewJob);
 
 init();
