@@ -224,13 +224,26 @@
     <div id="job-result" hidden>
       <span class="field-head">
         <span class="field-label" data-i18n="job.token"></span>
-        <span class="pill" data-tone="success" data-i18n="job.tokenKind"></span>
+        <span id="token-kind" class="pill" data-tone="success"></span>
       </span>
       <div class="token-card">
         <code id="token-output"></code>
-        <button id="copy-token-button" class="button button-ghost button-small" type="button">
+        <button class="button button-ghost button-small" type="button" data-copy="token-output">
           <svg class="icon"><use href="#i-copy"/></svg><span data-i18n="job.copy"></span>
         </button>
+      </div>
+
+      <div id="refresh-token-block" class="token-block" hidden>
+        <span class="field-head">
+          <span class="field-label" data-i18n="job.refreshToken"></span>
+          <span id="refresh-token-kind" class="pill"></span>
+        </span>
+        <div class="token-card token-card-muted">
+          <code id="refresh-token-output"></code>
+          <button class="button button-ghost button-small" type="button" data-copy="refresh-token-output">
+            <svg class="icon"><use href="#i-copy"/></svg><span data-i18n="job.copy"></span>
+          </button>
+        </div>
       </div>
 
       <dl id="shop-facts" class="facts" hidden>
@@ -245,7 +258,7 @@
         <div id="granted-scopes-output" class="chip-box chip-box-plain"></div>
       </details>
 
-      <p class="hint hint-tight" data-i18n-html="job.tokenHint"></p>
+      <p id="token-hint" class="hint hint-tight"></p>
     </div>
 
     <p id="job-waiting-hint" class="hint" data-i18n="job.waiting" hidden></p>
