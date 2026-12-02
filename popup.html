@@ -222,15 +222,39 @@
     </div>
 
     <div id="job-result" hidden>
-      <span class="field-head">
-        <span class="field-label" data-i18n="job.token"></span>
-        <span id="token-kind" class="pill" data-tone="success"></span>
-      </span>
-      <div class="token-card">
-        <code id="token-output"></code>
-        <button class="button button-ghost button-small" type="button" data-copy="token-output">
-          <svg class="icon"><use href="#i-copy"/></svg><span data-i18n="job.copy"></span>
-        </button>
+      <button id="copy-instructions-button" class="button button-primary button-block button-flush" type="button">
+        <svg class="icon"><use href="#i-copy"/></svg><span data-i18n="job.copyInstructions"></span>
+      </button>
+      <p class="hint hint-tight" data-i18n="job.instructionsHint"></p>
+
+      <div id="app-credentials" class="token-block" hidden>
+        <span class="field-head"><span class="field-label">Client ID</span></span>
+        <div class="token-card token-card-muted">
+          <code id="client-id-output"></code>
+          <button class="button button-ghost button-small" type="button" data-copy="client-id-output">
+            <svg class="icon"><use href="#i-copy"/></svg><span data-i18n="job.copy"></span>
+          </button>
+        </div>
+        <span class="field-head"><span class="field-label">Client secret</span></span>
+        <div class="token-card token-card-muted">
+          <code id="client-secret-output"></code>
+          <button class="button button-ghost button-small" type="button" data-copy="client-secret-output">
+            <svg class="icon"><use href="#i-copy"/></svg><span data-i18n="job.copy"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="token-block">
+        <span class="field-head">
+          <span class="field-label" data-i18n="job.token"></span>
+          <span id="token-kind" class="pill" data-tone="success"></span>
+        </span>
+        <div class="token-card">
+          <code id="token-output"></code>
+          <button class="button button-ghost button-small" type="button" data-copy="token-output">
+            <svg class="icon"><use href="#i-copy"/></svg><span data-i18n="job.copy"></span>
+          </button>
+        </div>
       </div>
 
       <div id="refresh-token-block" class="token-block" hidden>
